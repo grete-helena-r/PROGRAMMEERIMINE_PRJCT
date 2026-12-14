@@ -1,0 +1,328 @@
+import sys
+import time
+import math
+import tkinter as tk
+from tkinter import messagebox
+import customtkinter as ctk
+
+BG = "#F8F4EE"
+CARD = "#FFFDF9"
+BROWN = "#795548"
+TEXT = "#3E3029"
+BEIGE = "#E8DDD0"
+
+IS_WINDOWS = sys.platform == "win32"
+
+ctk.set_appearance_mode("light")
+
+
+def _send_grayscale_hotkey():
+    
+    import pyautogui
+
+    pyautogui.hotkey("win", "ctrl", "c")
+
+
+class PomodoroTimer:
+    def __init__(self):
+        self.root = ctk.CTk()
+        self.root.title("Sa alustasid")
+        self.root.geometry("440x680")
+        self.root.configure(fg_color=BG)
+
+        self.durations = [1500, 300, 900]
+        self.mode = 0
+        self.remaining = self.durations[0]
+        self.completed = 0
+        self.running = False
+        self.job = None
+        self.end_time = None
+        self.gray = False
+        self.gray_enabled = tk.BooleanVar(master=self.root, value=True)
+
+        self.create_interface()
+        self.display()
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def run(self):
+        self.root.mainloop()
+
+    def create_button(
+        self,
+        parent,
+        text: str,
+        command,
+        primary: bool = False,
+    ) -> ctk.CTkButton:
+        return ctk.CTkButton(
+            parent,
+            text=text,
+            command=command,
+            width=105,
+            height=40,
+            corner_radius=12,
+            fg_color=BROWN if primary else BEIGE,
+            hover_color="#5D4037" if primary else "#D8C8B8",
+            text_color="white" if primary else TEXT
+        )
+
+    def create_interface(self):
+        main = ctk.CTkScrollableFrame(self.root, fg_color=BG)
+        main.pack(fill="both", expand=True, padx=15, pady=10)
+
+        ctk.CTkLabel(
+            main,
+            text="Sa alustasid!",
+            font=("Georgia", 23, "bold"),
+            text_color=TEXT
+        ).pack(pady=(10, 0))
+
+        ctk.CTkLabel(
+            main,
+            text="Time to lock in :)",
+            text_color=BROWN
+        ).pack(pady=(0, 15))
+
+        card = ctk.CTkFrame(main, fg_color=CARD, corner_radius=25)
+        card.pack(fill="x", padx=5, pady=10)
+
+        self.session = ctk.CTkLabel(
+            card,
+            text="SESSIOON",
+            font=("Arial", 13, "bold"),
+            text_color=BROWN
+        )
+        self.session.pack(pady=(20, 5))
+
+        self.timer = ctk.CTkLabel(
+            card,
+            text="",
+            font=("Arial", 56, "bold"),
+            text_color=TEXT
+        )
+        self.timer.pack(pady=10)
+
+        self.subtitle = ctk.CTkLabel(
+            card,
+            text="Yippee!",
+            text_color=BROWN
+        )
+        self.subtitle.pack(pady=(0, 20))
+
+        controls = ctk.CTkFrame(main, fg_color="transparent")
+        controls.pack(pady=15)
+
+        self.start_button = self.create_button(
+            controls, "Alusta", self.start, True
+        )
+        self.pause_button = self.create_button(
+            controls, "Paus", self.pause
+        )
+        self.reset_button = self.create_button(
+            controls, "Lähtesta", self.reset
+        )
+
+        for i, button in enumerate([
+            self.start_button,
+            self.pause_button,
+            self.reset_button
+        ]):
+            button.grid(row=0, column=i, padx=4)
+
+        self.pause_button.configure(state="disabled")
+
+        self.counter = ctk.CTkLabel(
+            main,
+            text="0 lõpetatud sessiooni",
+            text_color=BROWN
+        )
+        self.counter.pack(pady=10)
+
+        settings = ctk.CTkFrame(
+            main,
+            fg_color=CARD,
+            corner_radius=20
+        )
+        settings.pack(fill="x", padx=5, pady=10)
+
+        ctk.CTkLabel(
+            settings,
+            text="Ajaseaded",
+            font=("Arial", 17, "bold"),
+            text_color=TEXT
+        ).pack(pady=10)
+
+        self.entries = []
+
+        for label, value in zip(
+            ["Tööaeg", "Lühike paus", "Pikk paus"],
+            [25, 5, 15]
+        ):
+            row = ctk.CTkFrame(settings, fg_color="transparent")
+            row.pack(fill="x", padx=20, pady=5)
+
+            ctk.CTkLabel(
+                row,
+                text=f"{label} (min):",
+                text_color=TEXT
+            ).pack(side="left")
+
+            entry = ctk.CTkEntry(
+                row,
+                width=70,
+                fg_color=BG,
+                border_color=BEIGE,
+                text_color=TEXT
+            )
+            entry.insert(0, str(value))
+            entry.pack(side="right")
+            self.entries.append(entry)
+
+        ctk.CTkSwitch(
+            settings,
+            text="Automaatne halltoonide režiim",
+            variable=self.gray_enabled,
+            command=self.gray_changed,
+            progress_color=BROWN,
+            text_color=TEXT
+        ).pack(pady=15)
+
+        self.create_button(
+            settings, "Salvesta seaded", self.save, True
+        ).pack(pady=(0, 15))
+
+    def grayscale(self, enable: bool):
+        if enable and not self.gray_enabled.get():
+            return
+        if enable == self.gray or not IS_WINDOWS:
+            return
+        try:
+            _send_grayscale_hotkey()
+            self.gray = enable
+        except Exception as error:
+            messagebox.showwarning("Halltoonid", str(error))
+
+    def gray_changed(self):
+        self.grayscale(
+            self.running and self.mode == 0
+            and self.gray_enabled.get()
+        )
+
+    def _remaining_seconds(self) -> int:
+        return max(0, math.ceil(self.end_time - time.monotonic()))
+
+    def display(self):
+        minutes, seconds = divmod(max(0, self.remaining), 60)
+        self.timer.configure(text=f"{minutes:02d}:{seconds:02d}")
+
+    def start(self):
+        if self.running:
+            return
+
+        self.running = True
+        self.start_button.configure(state="disabled")
+        self.pause_button.configure(state="normal")
+
+        self.grayscale(self.mode == 0)
+        self.end_time = time.monotonic() + self.remaining
+        self.job = self.root.after(100, self.tick)
+
+    def pause(self):
+        if self.running and self.end_time is not None:
+            self.remaining = self._remaining_seconds()
+
+        self.running = False
+        self.end_time = None
+
+        if self.job is not None:
+            self.root.after_cancel(self.job)
+            self.job = None
+
+        self.start_button.configure(state="normal")
+        self.pause_button.configure(state="disabled")
+        self.display()
+
+    def reset(self):
+        self.pause()
+        self.grayscale(False)
+        self.remaining = self.durations[self.mode]
+        self.display()
+
+    def save(self):
+        try:
+            values = [int(entry.get()) for entry in self.entries]
+        except ValueError:
+            values = []
+
+        if not values or any(value <= 0 for value in values):
+            messagebox.showerror(
+                "Viga",
+                "Sisesta positiivsed täisarvud!"
+            )
+            return
+
+        self.durations = [value * 60 for value in values]
+        self.reset()
+        messagebox.showinfo("Seaded", "Ajad on salvestatud!")
+
+    def tick(self):
+        self.job = None
+
+        if not self.running or self.end_time is None:
+            return
+
+        self.remaining = self._remaining_seconds()
+        self.display()
+
+        if self.remaining == 0:
+            self.finish()
+        else:
+            self.job = self.root.after(100, self.tick)
+
+    def finish(self):
+        self.pause()
+
+        if self.mode == 0:
+            self.completed += 1
+            self.mode = 2 if self.completed % 4 == 0 else 1
+
+            self.counter.configure(
+                text=f"{self.completed} lõpetatud sessiooni"
+            )
+
+            title = "Hea töö!"
+            message = (
+                "Aeg pikemaks puhkuseks!"
+                if self.mode == 2#
+                else "Tõuse püsti ja siruta koibu!"
+            )
+
+        else:
+            self.mode = 0
+            title = "Paus läbi!"
+            message = "Aeg naasta!"
+
+        self.grayscale(False)
+        self.remaining = self.durations[self.mode]
+
+        names = ["SESSIOON", "LÜHIKE PAUS", "PIKK PAUS"]
+        self.session.configure(text=names[self.mode])
+
+        self.subtitle.configure(
+            text="Sa saad hakkama :)"
+            if self.mode == 0
+            else "Aeg pead puhata"
+        )
+
+        self.display()
+        messagebox.showinfo(title, message)
+        self.start()
+
+    def close(self):
+        self.pause()
+        self.grayscale(False)
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    PomodoroTimer().run()
